@@ -10,10 +10,6 @@ Codex, Claude Code, and GitHub Copilot.
 | `first-read` | Write and audit technical prose against a rule set adapted from ASD-STE100. | [Read the `first-read` guide](docs/first-read.md) |
 | `gh-issue` | Manage the mechanics of GitHub issue work from start through pull-request handoff and cleanup. | [Read the `gh-issue` guide](docs/gh-issue.md) |
 
-Skills under `skills/in-progress/` are available for review but are not ready
-for general installation. Each promoted skill remains independently
-selectable.
-
 ## Install a skill
 
 Use the standard Agent Skills CLI to select skills and target agents:
