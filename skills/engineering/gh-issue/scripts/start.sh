@@ -413,7 +413,12 @@ fi
 
 render_projects() {
   jq -r '
-    "Project status synchronization: " + .status,
+    (.nativeStatuses[]? | "Issue " + .repository + "#" + (.issue | tostring) + " status: " +
+      (if .status == "unavailable" then .reason else .expected + " [" + .status + "]" end)),
+    (if .status == "disabled" then "Project status synchronization: disabled"
+     elif (.boards | length) == 0 then "Project status: no assigned boards"
+     elif (.updates | length) == 0 then "Project status: no managed assigned fields"
+     else empty end),
     (.updates[] | "Project " + .board + " issue #" + (.issue | tostring) + ": " + .field + " → " + .expected + " [" + .status + "]")
   ' "$project_output"
 }

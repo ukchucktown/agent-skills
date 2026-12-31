@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Configuration and assigned-board lifecycle operations. Node built-ins only.
+// Configuration, native issue status and assigned-board lifecycle operations. Node built-ins only.
 const fs = require('node:fs');
 const path = require('node:path');
 const { homedir } = require('node:os');
@@ -431,6 +431,46 @@ function boardInventory(issue, sync) {
   });
 }
 
+function planNativeStatus(issue, event) {
+  const current = issue.status;
+  const row = { repository: issueRepository(issue), issue: issue.number, issueId: issue.id,
+    event, current: current?.name ?? null, expected: event === 'start' ? 'In progress' : 'Done' };
+  if (!own(issue, 'status')) return { ...row, status: 'unavailable', reason: 'Native status API unavailable' };
+  const options = connection(issue.repository?.planningStatuses, 'native statuses');
+  const matchesEvent = option => event === 'start'
+    ? option?.category?.key === 'started' && option.category.state === 'OPEN'
+    : option?.category?.state === 'CLOSED' && option.category.stateReason === 'COMPLETED';
+  // Resuming an issue in review must not send it back to In progress.
+  if (matchesEvent(current)) return { ...row, expected: current.name, status: 'unchanged' };
+  if (!options.length) return { ...row, status: 'unavailable', reason: 'No native statuses available' };
+  const candidates = options.filter(matchesEvent);
+  const named = candidates.filter(option => fold(option.name) === fold(row.expected));
+  const targets = named.length ? named : candidates;
+  if (targets.length !== 1 || !targets[0].id || !issue.id) {
+    return { ...row, status: 'blocked', error: 'Cannot resolve one native status for ' + event };
+  }
+  const target = targets[0];
+  row.statusId = target.id;
+  row.expected = target.name;
+  if (issue.viewerCanSetStatus !== true) {
+    return { ...row, status: 'blocked', error: 'Missing permission to set native issue status' };
+  }
+  return { ...row, status: 'pending' };
+}
+
+function setNativeStatus(update) {
+  const mutation = path.join(HERE, '../references/set-issue-status.graphql');
+  const response = JSON.parse(run('gh', 'api', 'graphql', '-F', 'query=@' + mutation,
+    '-f', 'issueId=' + update.issueId, '-f', 'statusId=' + update.statusId));
+  if (response.errors?.length) throw new Problem(response.errors[0].message);
+  const saved = response.data?.setIssueStatus?.issue;
+  if (saved?.id !== update.issueId || saved.status?.id !== update.statusId ||
+      (update.event === 'start' ? saved.state !== 'OPEN' :
+        saved.state !== 'CLOSED' || saved.stateReason !== 'COMPLETED')) {
+    throw new Problem('GitHub did not confirm the requested issue status');
+  }
+}
+
 function planIssue(issue, sync, event) {
   const boards = boardInventory(issue, sync);
   const updates = [], unresolved = [];
@@ -755,7 +795,7 @@ function transitionCommand(args, repository, raw, override) {
   const resolve = resolver(raw, override, null, { layout: false });
   const sync = resolve(repository).effective.projectSync;
   if (!sync.enabled) {
-    emit({ status: 'disabled', updates: [], boards: [], unresolved: [] });
+    emit({ status: 'disabled', nativeStatuses: [], updates: [], boards: [], unresolved: [] });
     return 0;
   }
   const focused = readIssue(repository, args.number);
@@ -764,7 +804,7 @@ function transitionCommand(args, repository, raw, override) {
   if (event === 'status') {
     event = focused.state === 'CLOSED' && focused.stateReason === 'COMPLETED' ? 'complete' : 'start';
     if (focused.state === 'CLOSED' && event !== 'complete') {
-      emit({ status: 'not_completed', updates: [], boards: [], unresolved: [] });
+      emit({ status: 'not_completed', nativeStatuses: [], updates: [], boards: [], unresolved: [] });
       return 0;
     }
   }
@@ -780,17 +820,24 @@ function transitionCommand(args, repository, raw, override) {
       if (parent.state === 'OPEN') issues.push(parent);
     }
   }
-  const boards = [], updates = [], unresolved = [];
+  const boards = [], nativeStatuses = [], updates = [], unresolved = [];
   for (const issue of issues) {
     const issueRepo = issueRepository(issue);
     const settings = resolve(issueRepo).effective.projectSync;
     if (!settings.enabled) continue;
+    nativeStatuses.push(planNativeStatus(issue, event));
     const plan = planIssue(issue, settings, event);
     boards.push(...plan.boards.map(board => ({ ...board, repository: issueRepo, issue: issue.number })));
     updates.push(...plan.updates);
     unresolved.push(...plan.unresolved);
   }
-  const result = { status: unresolved.length ? 'needs_input' : 'planned', event, boards, updates, unresolved };
+  const result = { status: unresolved.length ? 'needs_input' : 'planned', event, boards, nativeStatuses, updates, unresolved };
+  if (nativeStatuses.some(update => update.status === 'blocked') && args.event !== 'status') {
+    result.status = 'blocked';
+    result.message = 'Check native issue status permissions and available statuses';
+    emit(result);
+    return 2;
+  }
   if (unresolved.length) {
     result.message = 'Run config for the reported issues before this transition';
     emit(result);
@@ -800,11 +847,15 @@ function transitionCommand(args, repository, raw, override) {
     emit(result);
     return 0;
   }
-  for (const update of updates) {
-    if (update.status === 'unchanged') continue;
+  for (const update of [...nativeStatuses, ...updates]) {
+    if (update.status !== 'pending') continue;
     try {
-      run('gh', 'project', 'item-edit', '--id', update.itemId, '--project-id', update.projectId,
-        '--field-id', update.fieldId, '--single-select-option-id', update.optionId);
+      if (update.board) {
+        run('gh', 'project', 'item-edit', '--id', update.itemId, '--project-id', update.projectId,
+          '--field-id', update.fieldId, '--single-select-option-id', update.optionId);
+      } else {
+        setNativeStatus(update);
+      }
       update.status = 'updated';
     } catch (error) {
       update.status = 'failed';
@@ -814,7 +865,7 @@ function transitionCommand(args, repository, raw, override) {
       return 2;
     }
   }
-  result.status = 'applied';
+  result.status = nativeStatuses.some(row => row.status === 'unavailable') ? 'native_unavailable' : 'applied';
   emit(result);
   return 0;
 }

@@ -32,6 +32,8 @@ query($owner: String!, $name: String!, $number: Int!) {
 }
 
 fragment ProjectIssue on Issue {
+  id
+  ...NativeStatus
   number
   title
   state
@@ -83,6 +85,18 @@ fragment ProjectIssue on Issue {
           }
         }
       }
+    }
+  }
+}
+
+# Keep this fragment last so query.sh can omit it on older GitHub schemas.
+fragment NativeStatus on Issue {
+  viewerCanSetStatus
+  status { id name category { key state stateReason } }
+  repository {
+    planningStatuses(first: 100) {
+      totalCount
+      nodes { id name category { key state stateReason } }
     }
   }
 }
