@@ -413,8 +413,19 @@ fi
 
 render_projects() {
   jq -r '
-    "Project status synchronization: " + .status,
-    (.updates[] | "Project " + .board + " issue #" + (.issue | tostring) + ": " + .field + " → " + .expected + " [" + .status + "]")
+    def sameIssue($row): .repository == $row.repository and .issue == $row.issue;
+    if .status == "disabled" then "Project status synchronization: disabled"
+    else
+      .nativeStatuses[] as $row |
+      ($row.repository + "#" + ($row.issue | tostring)) as $key |
+      "Issue " + $key + " status: " +
+        (if $row.status == "unavailable" then $row.reason else $row.expected + " [" + $row.status + "]" end),
+      (if all(.boards[]; sameIssue($row) | not) then "Project status for " + $key + ": no assigned boards"
+       elif all(.updates[]; sameIssue($row) | not) then "Project status for " + $key + ": no managed assigned fields"
+       else .updates[] | select(sameIssue($row)) |
+         "Project " + .board + " issue #" + (.issue | tostring) + ": " + .field + " → " + .expected + " [" + .status + "]"
+       end)
+    end
   ' "$project_output"
 }
 

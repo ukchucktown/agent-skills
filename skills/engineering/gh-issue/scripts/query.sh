@@ -58,8 +58,28 @@ query="$script_directory/../references/$mode.graphql"
   exit 66
 }
 
-exec gh api graphql \
-  -F "owner=$owner" \
-  -F "name=$name" \
-  -F "number=$number" \
-  -F "query=@$query"
+set -- gh api graphql -F "owner=$owner" -F "name=$name" -F "number=$number"
+if [ "$mode" != project-status ]; then
+  exec "$@" -F "query=@$query"
+fi
+
+# Retry only schema validation errors for the optional native status fields.
+# An access error or network failure must never look like an unsupported API.
+diagnostics=$(mktemp "${TMPDIR:-/tmp}/gh-issue-query.XXXXXX")
+trap 'rm -f "$diagnostics"' EXIT HUP INT TERM
+if result=$("$@" -F "query=@$query" 2>"$diagnostics"); then
+  printf '%s\n' "$result"
+  exit 0
+fi
+if printf '%s\n' "$result" | jq -e '
+  (.errors | length) > 0 and all(.errors[].extensions;
+    .code == "undefinedField" and
+    ((.typeName == "Issue" and (.fieldName == "status" or .fieldName == "viewerCanSetStatus"))
+      or (.typeName == "Repository" and .fieldName == "planningStatuses")))' >/dev/null 2>&1; then
+  legacy=$(sed '/# BEGIN native status/,/# END native status/d' "$query")
+  "$@" -f "query=$legacy"
+  exit 0
+fi
+cat "$diagnostics" >&2
+printf '%s\n' "$result" >&2
+exit 1

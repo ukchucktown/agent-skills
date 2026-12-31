@@ -32,6 +32,17 @@ query($owner: String!, $name: String!, $number: Int!) {
 }
 
 fragment ProjectIssue on Issue {
+  id
+  # BEGIN native status
+  viewerCanSetStatus
+  status { id name category { key state stateReason } }
+  repository {
+    planningStatuses(first: 100) {
+      totalCount
+      nodes { id name category { key state stateReason } }
+    }
+  }
+  # END native status
   number
   title
   state

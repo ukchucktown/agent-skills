@@ -79,8 +79,8 @@ selects that field and retains inherited transitions.
 Only assigned boards participate. A configured but unassigned board receives no
 read or write for its field metadata. The skill never adds an issue to a board.
 An issue without assigned boards needs no setup. With `projectSync.enabled`
-set to `false`, runtime commands make no project queries or updates. The config
-command can still discover assigned boards for setup.
+set to `false`, runtime commands skip both native and board status updates.
+The config command can still discover assigned boards for setup.
 
 ## Config workflow
 
@@ -135,6 +135,22 @@ purpose. Put that option before the repository and issue arguments. A saved
 patch and an invocation override cannot share a config invocation.
 
 ## Lifecycle and failure recovery
+
+GitHub stores the native issue status separately from the fields on each
+project board. Start and resume select **In progress** from the issue
+repository after the worktree exists. If the issue already has a status in
+GitHub’s `started` category, such as **In review**, the workflow preserves it.
+Completion selects **Done** only after GitHub confirms that the issue closed
+as completed. Each transition uses the repository’s status IDs. If the usual
+name is absent, the workflow accepts a single match in the same category.
+An ambiguous choice blocks the transition.
+
+The result lists native statuses in `nativeStatuses` and board fields in
+`updates`. An issue without a board still receives its native status. If GitHub
+lacks the native status API or the repository has no option for the transition,
+the result marks that status as unavailable. The board transitions still apply.
+A permission error or incomplete data blocks the planned writes. The workflow
+never adds an issue to a board.
 
 Start validates assigned-board mappings before branch or worktree creation.
 After the workspace exists, start applies the configured start values. A start

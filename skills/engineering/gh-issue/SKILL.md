@@ -264,9 +264,11 @@ checks ancestor branches for missing commits and applies the optional repository
 task base from [the start configuration](references/start-config.md). It assigns
 the authenticated user when the issue has no assignee. It preserves and reports
 existing assignees. It validates project mappings before it creates or attaches
-the GitHub-linked branch and worktree. After workspace verification, it applies
-the configured start values to assigned boards and returns a compact result.
-Relay that result and stop before implementation.
+the GitHub-linked branch and worktree. After workspace verification, it sets
+the native issue status to **In progress** even when the issue belongs to no
+board. It preserves statuses such as **In review** and applies the configured
+start values to assigned boards. Relay the separate results, including any
+unavailable status or pending update. Stop before implementation.
 
 Do not run separate `query.sh`, `project-config.sh`, `project-start.sh`, `gh`, or
 `git` commands for start or resume. Do not delegate the
@@ -322,8 +324,9 @@ The command resolves the worktree, branch, base, exact-head pull request,
 direct children, worktree state, and merge-base diff. It fetches the remote base
 branch for the comparison. It uses a local base only when the remote branch
 does not exist. A remote lookup or fetch failure blocks finish. It closes verified
-no-change work as completed. It reconciles assigned-board completion values
-after confirmed completion, including issues that are already complete. A PR
+no-change work as completed. It reconciles the native issue status and the
+configured board values only after GitHub confirms completion. This includes
+issues that GitHub already closed as completed. A PR
 that is ready for review does not trigger Done. For a project setup result, use
 the config workflow above. Relay other completed or blocked results and stop.
 If the command cannot resolve a parent base, ask one question and rerun it with

@@ -74,9 +74,9 @@ gh-issue status 75
 what is the status of issue 75?
 ```
 
-The status workflow reads the issue hierarchy, blockers, configured GitHub
-Project status, and bounded branch evidence. It does not change local or remote
-state.
+The status workflow reports the native GitHub issue status separately from
+the configured project fields. It also checks the issue hierarchy, blockers
+and branch evidence without changes to local or remote state.
 
 For a compound issue, the status workflow recommends the first open, unblocked
 standalone issue that has no branch evidence. Branch evidence is a linked
@@ -119,8 +119,10 @@ The start workflow handles these tasks:
    exist. The configured templates supply the branch name and the worktree
    path.
 4. Assign the authenticated user when the issue has no assignee.
-5. Apply the configured start values to assigned GitHub Project boards.
-6. Stop before implementation starts.
+5. After workspace verification, set the native issue status to
+   **In progress** unless work already started, such as an issue in review.
+6. Apply the configured start values to assigned GitHub Project boards.
+7. Stop before implementation starts.
 
 One checked-in command performs the complete start or resume workflow. The
 agent does not coordinate separate GitHub, Git, or Project
@@ -327,11 +329,15 @@ remains untouched. The skill does not add issues or ancestors to boards. Names
 use case-insensitive lookup, and updates use the resolved GitHub IDs. Ambiguous
 names require a choice.
 
-Start applies values after the workspace exists. Finish applies completion
-values after confirmed completion, including a previously completed issue with
-a stale board value. PR preparation does not trigger Done. GitHub automation
-handles completion outside a skill invocation. Read-only status reports any
-differences without a write.
+An issue can have a native GitHub status even if it belongs to no board.
+Start and resume use the repository’s status options independently of board
+labels. For example, the issue can show **In progress** while a project
+field shows **Building**. If GitHub lacks native status support, the skill
+reports that limitation and still applies the configured board values.
+
+Finish reconciles both values after GitHub confirms completion, including
+a previously completed issue with a stale value. PR preparation does not
+trigger **Done**. Read-only status reports differences without a write.
 
 The [configuration reference](../skills/engineering/gh-issue/references/start-config.md)
 defines the schema, precedence, command arguments, migration, and retry behavior.
