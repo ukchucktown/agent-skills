@@ -436,14 +436,21 @@ function planNativeStatus(issue, event) {
   const row = { repository: issueRepository(issue), issue: issue.number, issueId: issue.id,
     event, current: current?.name ?? null, expected: event === 'start' ? 'In progress' : 'Done' };
   if (!own(issue, 'status')) return { ...row, status: 'unavailable', reason: 'Native status API unavailable' };
+  if (event === 'status') return { ...row, expected: row.current, status: 'unchanged' };
   const options = connection(issue.repository?.planningStatuses, 'native statuses');
+  const valid = option => nonempty(option?.id) && nonempty(option.name) &&
+    nonempty(option.category?.key) && ['OPEN', 'CLOSED'].includes(option.category.state) &&
+    own(option.category, 'stateReason');
+  if ((current !== null && !valid(current)) || !options.every(valid)) {
+    return { ...row, status: 'blocked', error: 'Incomplete native status data' };
+  }
   const matchesEvent = option => event === 'start'
     ? option?.category?.key === 'started' && option.category.state === 'OPEN'
     : option?.category?.state === 'CLOSED' && option.category.stateReason === 'COMPLETED';
   // Resuming an issue in review must not send it back to In progress.
-  if (matchesEvent(current)) return { ...row, expected: current.name, status: 'unchanged' };
-  if (!options.length) return { ...row, status: 'unavailable', reason: 'No native statuses available' };
+  if (event === 'start' && matchesEvent(current)) return { ...row, expected: current.name, status: 'unchanged' };
   const candidates = options.filter(matchesEvent);
+  if (!candidates.length) return { ...row, status: 'unavailable', reason: 'No native status for ' + event };
   const named = candidates.filter(option => fold(option.name) === fold(row.expected));
   const targets = named.length ? named : candidates;
   if (targets.length !== 1 || !targets[0].id || !issue.id) {
@@ -452,6 +459,7 @@ function planNativeStatus(issue, event) {
   const target = targets[0];
   row.statusId = target.id;
   row.expected = target.name;
+  if (current?.id === target.id) return { ...row, status: 'unchanged' };
   if (issue.viewerCanSetStatus !== true) {
     return { ...row, status: 'blocked', error: 'Missing permission to set native issue status' };
   }
@@ -804,7 +812,8 @@ function transitionCommand(args, repository, raw, override) {
   if (event === 'status') {
     event = focused.state === 'CLOSED' && focused.stateReason === 'COMPLETED' ? 'complete' : 'start';
     if (focused.state === 'CLOSED' && event !== 'complete') {
-      emit({ status: 'not_completed', nativeStatuses: [], updates: [], boards: [], unresolved: [] });
+      emit({ status: 'not_completed', nativeStatuses: [planNativeStatus(focused, 'status')],
+        updates: [], boards: [], unresolved: [] });
       return 0;
     }
   }
@@ -826,7 +835,13 @@ function transitionCommand(args, repository, raw, override) {
     const settings = resolve(issueRepo).effective.projectSync;
     if (!settings.enabled) continue;
     nativeStatuses.push(planNativeStatus(issue, event));
-    const plan = planIssue(issue, settings, event);
+    let plan;
+    try {
+      plan = planIssue(issue, settings, event);
+    } catch (error) {
+      if (error instanceof Problem) error.result.nativeStatuses = nativeStatuses;
+      throw error;
+    }
     boards.push(...plan.boards.map(board => ({ ...board, repository: issueRepo, issue: issue.number })));
     updates.push(...plan.updates);
     unresolved.push(...plan.unresolved);

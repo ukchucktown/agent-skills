@@ -76,7 +76,7 @@ if printf '%s\n' "$result" | jq -e '
     .code == "undefinedField" and
     ((.typeName == "Issue" and (.fieldName == "status" or .fieldName == "viewerCanSetStatus"))
       or (.typeName == "Repository" and .fieldName == "planningStatuses")))' >/dev/null 2>&1; then
-  legacy=$(sed '/^  \.\.\.NativeStatus$/d; /^fragment NativeStatus on Issue/,$d' "$query")
+  legacy=$(sed '/# BEGIN native status/,/# END native status/d' "$query")
   "$@" -f "query=$legacy"
   exit 0
 fi

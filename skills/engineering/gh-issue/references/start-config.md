@@ -147,9 +147,10 @@ An ambiguous choice blocks the transition.
 
 The result lists native statuses in `nativeStatuses` and board fields in
 `updates`. An issue without a board still receives its native status. If GitHub
-lacks the native status API or offers no options, the result marks that status
-as unavailable and the configured board transitions still apply. A permission
-error blocks the planned writes. The workflow never adds an issue to a board.
+lacks the native status API or the repository has no option for the transition,
+the result marks that status as unavailable. The board transitions still apply.
+A permission error or incomplete data blocks the planned writes. The workflow
+never adds an issue to a board.
 
 Start validates assigned-board mappings before branch or worktree creation.
 After the workspace exists, start applies the configured start values. A start

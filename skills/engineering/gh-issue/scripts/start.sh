@@ -413,13 +413,19 @@ fi
 
 render_projects() {
   jq -r '
-    (.nativeStatuses[]? | "Issue " + .repository + "#" + (.issue | tostring) + " status: " +
-      (if .status == "unavailable" then .reason else .expected + " [" + .status + "]" end)),
-    (if .status == "disabled" then "Project status synchronization: disabled"
-     elif (.boards | length) == 0 then "Project status: no assigned boards"
-     elif (.updates | length) == 0 then "Project status: no managed assigned fields"
-     else empty end),
-    (.updates[] | "Project " + .board + " issue #" + (.issue | tostring) + ": " + .field + " → " + .expected + " [" + .status + "]")
+    def sameIssue($row): .repository == $row.repository and .issue == $row.issue;
+    if .status == "disabled" then "Project status synchronization: disabled"
+    else
+      .nativeStatuses[] as $row |
+      ($row.repository + "#" + ($row.issue | tostring)) as $key |
+      "Issue " + $key + " status: " +
+        (if $row.status == "unavailable" then $row.reason else $row.expected + " [" + $row.status + "]" end),
+      (if all(.boards[]; sameIssue($row) | not) then "Project status for " + $key + ": no assigned boards"
+       elif all(.updates[]; sameIssue($row) | not) then "Project status for " + $key + ": no managed assigned fields"
+       else .updates[] | select(sameIssue($row)) |
+         "Project " + .board + " issue #" + (.issue | tostring) + ": " + .field + " → " + .expected + " [" + .status + "]"
+       end)
+    end
   ' "$project_output"
 }
 

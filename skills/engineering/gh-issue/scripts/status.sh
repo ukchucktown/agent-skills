@@ -77,13 +77,8 @@ else
   child_summary="$closed_children of $child_total closed"
 fi
 
-project_started=false
-issue_status=
+# Board configuration errors do not invalidate the native status we already read.
 if project_json=$("$script_directory/project-transition.sh" status "$canonical_repository" "$number"); then
-  issue_status=$(printf '%s' "$project_json" | jq -r '
-    .nativeStatuses[]? | if .status == "unavailable" then .reason
-    else (.current // "unset") + (if .status == "unchanged" then ""
-      else " (expected " + .expected + ")" end) + (if .error then " - " + .error else "" end) end')
   project_status=$(printf '%s' "$project_json" | jq -r '
     if .status == "disabled" then "disabled"
     elif .status == "not_completed" then "not completed"
@@ -91,10 +86,15 @@ if project_json=$("$script_directory/project-transition.sh" status "$canonical_r
     elif (.updates | length) == 0 then "no managed assigned fields"
     else [.updates[] | .board + ": " + .field + "=" + (.current // "unset") +
       (if .status == "unchanged" then "" else " (expected " + .expected + ")" end)] | join(", ") end')
-  project_started=$(printf '%s' "$project_json" | jq -r 'any((.nativeStatuses[]?, .updates[]); .event == "start" and .status == "unchanged")')
 else
-  project_status="needs attention: $project_json"
+  project_status="needs attention: $(printf '%s' "$project_json" | jq -r '.message // .status')"
 fi
+issue_status=$(printf '%s' "$project_json" | jq -r '
+  .nativeStatuses[]? | if .status == "unavailable" then .reason
+  else (.current // "unset") + (if .status == "unchanged" then ""
+    else " (expected " + .expected + ")" end) + (if .error then " - " + .error else "" end) end')
+project_started=$(printf '%s' "$project_json" | jq -r '
+  any((.nativeStatuses[]?, .updates[]?); .event == "start" and .status == "unchanged")')
 
 local_worktrees=none
 local_started=false

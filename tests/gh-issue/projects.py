@@ -279,7 +279,83 @@ else:
         self.assertEqual(result['nativeStatuses'][0]['expected'],'Building')
         self.assertEqual(result['nativeStatuses'][0]['status'],'updated')
 
-    def test_native_uses_ancestor_repository_and_honors_disabled_sync(self):
+    def test_incomplete_native_options_do_not_change_status(self):
+        self.config.write_text(json.dumps(self.mapping()))
+        data, issue = self.native_fixture()
+        options = issue['repository']['planningStatuses']['nodes']
+        for invalid in (None, {'id': 'missing-category', 'name': 'In progress'}):
+            options[1] = invalid
+            self.fixture.write_text(json.dumps(data))
+            result = self.run_command('project-start.sh','org/repo','1',code=2)
+            self.assertEqual(result['status'], 'blocked')
+            self.assertFalse(self.calls.exists())
+
+    def test_missing_native_target_does_not_block_an_independent_board(self):
+        self.config.write_text(json.dumps(self.mapping()))
+        data, issue = self.native_fixture()
+        choices = issue['repository']['planningStatuses']
+        choices['nodes'] = [item for item in choices['nodes'] if item['category']['key'] != 'started']
+        choices['totalCount'] = len(choices['nodes'])
+        self.fixture.write_text(json.dumps(data))
+        result = self.run_command('project-start.sh','org/repo','1')
+        self.assertEqual(result['nativeStatuses'][0]['status'],'unavailable')
+        self.assertEqual(result['updates'][0]['status'],'updated')
+        self.assertNotIn('statusId=', self.calls.read_text())
+
+    def test_closed_status_is_readable_without_completion(self):
+        data, issue = self.native_fixture(boards=False)
+        issue.update(state='CLOSED', stateReason='NOT_PLANNED',
+                     status={'id':'declined','name':'Not planned','category':{
+                         'key':'not_planned','state':'CLOSED','stateReason':'NOT_PLANNED'}})
+        self.fixture.write_text(json.dumps(data))
+        output = self.run_command('status.sh','org/repo','1',decode=False)
+        self.assertIn('Issue status: Not planned', output)
+        self.assertIn('Next: none', output)
+        self.assertFalse(self.calls.exists())
+
+    def test_native_completion_selects_done_and_skips_matching_id(self):
+        data, issue = self.native_fixture(boards=False)
+        options = issue['repository']['planningStatuses']
+        released = dict(options['nodes'][-1], id='released', name='Released')
+        options['nodes'].append(released)
+        options['totalCount'] += 1
+        issue.update(state='CLOSED',stateReason='COMPLETED',status=released)
+        self.fixture.write_text(json.dumps(data))
+        output = self.run_command('finish.sh','org/repo','1',decode=False)
+        self.assertIn('done-native',output)
+        before = self.calls.read_bytes()
+        self.run_command('finish.sh','org/repo','1',decode=False)
+        self.assertEqual(self.calls.read_bytes(),before)
+
+    def test_missing_board_mapping_keeps_native_progress(self):
+        data, issue = self.native_fixture()
+        issue['status'] = issue['repository']['planningStatuses']['nodes'][2]
+        self.fixture.write_text(json.dumps(data))
+        output = self.run_command('status.sh','org/repo','1',decode=False)
+        self.assertIn('Issue status: In review', output)
+        self.assertIn('Project status: needs attention', output)
+        self.assertIn('Started: yes', output)
+        self.assertIn('Next: continue or finish issue #1', output)
+        invalid = self.mapping()
+        invalid['projectSync']['boards']['org/4']['fields']['STATUS']['start'] = 'No such option'
+        self.config.write_text(json.dumps(invalid))
+        output = self.run_command('status.sh','org/repo','1',decode=False)
+        self.assertIn('Issue status: In review', output)
+        self.assertIn('Project status: needs attention', output)
+        self.assertFalse(self.calls.exists())
+
+    def test_parent_board_does_not_hide_boardless_child(self):
+        self.setup_repository()
+        data, issue = self.native_fixture()
+        parent = json.loads(json.dumps(issue))
+        parent.update(id='issue-2', number=2, url='https://github.com/org/repo/issues/2')
+        issue.update(projectItems={'totalCount':0,'nodes':[]}, parent=parent)
+        self.fixture.write_text(json.dumps(data))
+        output = self.run_command('start.sh','start','org/repo','1',decode=False)
+        self.assertIn('org/repo#1: no assigned boards', output)
+        self.assertIn('Project org/4 issue #2: Status', output)
+
+    def test_native_uses_ancestor_repository_and_honors_ancestor_setting(self):
         data, issue = self.native_fixture(boards=False)
         parent = json.loads(json.dumps(issue))
         parent.update(id='issue-2', number=2, url='https://github.com/other/repo/issues/2')
